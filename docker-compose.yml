@@ -1,34 +1,66 @@
 version: '3.8'
+
 services:
-  postgres_master:
+  postgres-master:
     image: postgres:17
-    container_name: postgres_master
+    container_name: master
+    restart: unless-stopped
+    hostname: master
+    ports:
+      - "5432:5432"
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: postgres
-    ports:
-      - "5432:5432"
     volumes:
-      - ./master-data:/var/lib/postgresql/data
-      - ./master/postgresql.conf:/etc/postgresql/postgresql.conf
-      - ./master/pg_hba.conf:/etc/postgresql/pg_hba.conf
-      - ./master/init-master.sh:/docker-entrypoint-initdb.d/init-master.sh
-    command: postgres -c config_file=/etc/postgresql/postgresql.conf
+      - postgres-master-data:/var/lib/postgresql/data
+      - ./master-init/sql:/docker-entrypoint-initdb.d
+      - ./master-init/pg_hba.conf:/etc/postgresql/pg_hba.conf
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    command: >
+      postgres
+      -c wal_level=replica
+      -c max_wal_senders=10
+      -c max_replication_slots=10
+      -c hot_standby=on
+      -c listen_addresses='*'
+      -c hba_file=/etc/postgresql/pg_hba.conf
+    networks:
+      - postgres-net
 
-  postgres_slave:
+  postgres-slave:
     image: postgres:17
-    container_name: postgres_slave
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: slave_password
-      POSTGRES_DB: mydb
-      # Не инициализируем БД, а копируем с мастера
+    container_name: slave
+    restart: unless-stopped
+    hostname: slave
     ports:
       - "5433:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
     volumes:
-      - ./slave_data:/var/lib/postgresql/data
-      - ./slave_conf/postgresql.conf:/var/lib/postgresql/data/postgresql.conf
+      - postgres-slave-data:/var/lib/postgresql/data
+      - ./slave-init:/docker-entrypoint-initdb.d
     depends_on:
-      - postgres_master
-    restart: always
+      postgres-master:
+        condition: service_healthy
+    command: >
+      postgres
+      -c hot_standby=on
+      -c listen_addresses='*'
+    networks:
+      - postgres-net
+
+volumes:
+  postgres-master-data:
+  postgres-slave-data:
+
+networks:
+  postgres-net:
+    driver: bridge
